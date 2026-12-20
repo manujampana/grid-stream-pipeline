@@ -1,0 +1,44 @@
+# make kafka-up : the same producer and processor, but on Redpanda (Kafka API)
+services:
+  redpanda:
+    image: redpandadata/redpanda:v24.2.4
+    command:
+      - redpanda start --mode dev-container --smp 1 --memory 1G
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+    ports: ["19092:19092"]
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      interval: 3s
+      retries: 30
+
+  console:
+    image: redpandadata/console:v2.7.2
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+    ports: ["8080:8080"]
+    depends_on: { redpanda: { condition: service_healthy } }
+
+  producer:
+    build: .
+    command: ["python", "-m", "gridstream.producer", "--broker", "kafka", "--bootstrap", "redpanda:9092",
+              "--duration", "3600"]
+    depends_on: { redpanda: { condition: service_healthy } }
+
+  processor:
+    build: .
+    command: ["python", "-m", "gridstream.processor", "--broker", "kafka", "--bootstrap", "redpanda:9092",
+              "--db", "/data/grid.db"]
+    volumes: [griddata:/data]
+    restart: on-failure
+    depends_on: [producer]
+
+  dashboard:
+    build: .
+    command: ["streamlit", "run", "dashboard/app.py", "--server.address", "0.0.0.0", "--", "--db", "/data/grid.db"]
+    volumes: [griddata:/data]
+    ports: ["8501:8501"]
+    depends_on: [processor]
+
+volumes:
+  griddata:
